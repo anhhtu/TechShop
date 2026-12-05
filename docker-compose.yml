@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:16
+    container_name: techshop-db
+    environment:
+      POSTGRES_USER: techshop
+      POSTGRES_PASSWORD: techshop123
+      POSTGRES_DB: techshop
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
