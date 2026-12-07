@@ -20,6 +20,11 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum PaymentStatus {
+  UNPAID
+  PAID
+}
+
 model User {
   id           Int      @id @default(autoincrement())
   name         String
@@ -64,6 +69,7 @@ model Order {
   total         Int
   status        OrderStatus @default(PENDING)
   paymentMethod String      @default("COD")
+  paymentStatus PaymentStatus @default(UNPAID)
   items         OrderItem[]
   createdAt     DateTime    @default(now())
 }

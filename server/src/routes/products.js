@@ -1,6 +1,9 @@
 const router = require('express').Router();
 const prisma = require('../prisma');
+const { auth, admin } = require('../middleware/auth');
+const { slugify } = require('../utils');
 
+// ---------- Công khai ----------
 router.get('/', async (req, res) => {
   const { category, q, minPrice, maxPrice, sort = 'newest', page = 1, limit = 12 } = req.query;
   const where = {};
@@ -33,6 +36,67 @@ router.get('/:slug', async (req, res) => {
   });
   if (!product) return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
   res.json(product);
+});
+
+// ---------- Quản trị ----------
+function parseBody(b) {
+  const data = {
+    name: String(b.name || '').trim(),
+    brand: String(b.brand || '').trim(),
+    description: String(b.description || '').trim(),
+    price: Number(b.price),
+    salePrice: !b.salePrice ? null : Number(b.salePrice),
+    stock: Number(b.stock ?? 0),
+    imageUrl: String(b.imageUrl || '').trim(),
+    specs: b.specs && typeof b.specs === 'object' ? b.specs : {},
+    categoryId: Number(b.categoryId),
+  };
+  if (!data.name || !data.brand || !data.categoryId || !(data.price > 0))
+    throw new Error('Vui lòng nhập đủ tên, hãng, danh mục và giá hợp lệ');
+  if (data.salePrice !== null && !(data.salePrice > 0 && data.salePrice < data.price))
+    throw new Error('Giá khuyến mãi phải nhỏ hơn giá gốc');
+  if (!Number.isInteger(data.stock) || data.stock < 0) throw new Error('Tồn kho không hợp lệ');
+  if (!data.imageUrl)
+    data.imageUrl = `https://placehold.co/600x600/png?text=${encodeURIComponent(data.name)}`;
+  if (!data.description) data.description = `${data.name} chính hãng.`;
+  return data;
+}
+
+router.post('/', auth, admin, async (req, res) => {
+  try {
+    const data = parseBody(req.body);
+    let slug = slugify(data.name);
+    if (await prisma.product.findUnique({ where: { slug } })) slug += '-' + Date.now().toString(36);
+    const product = await prisma.product.create({ data: { ...data, slug }, include: { category: true } });
+    res.status(201).json(product);
+  } catch (e) {
+    res.status(400).json({ message: e.message });
+  }
+});
+
+router.put('/:id', auth, admin, async (req, res) => {
+  try {
+    const data = parseBody(req.body);
+    const product = await prisma.product.update({
+      where: { id: Number(req.params.id) }, data, include: { category: true },
+    });
+    res.json(product);
+  } catch (e) {
+    if (e.code === 'P2025') return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
+    res.status(400).json({ message: e.message });
+  }
+});
+
+router.delete('/:id', auth, admin, async (req, res) => {
+  try {
+    await prisma.product.delete({ where: { id: Number(req.params.id) } });
+    res.json({ ok: true });
+  } catch (e) {
+    if (e.code === 'P2003')
+      return res.status(409).json({ message: 'Sản phẩm đã có trong đơn hàng nên không thể xóa. Hãy đặt tồn kho về 0.' });
+    if (e.code === 'P2025') return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
+    res.status(500).json({ message: 'Lỗi máy chủ' });
+  }
 });
 
 module.exports = router;

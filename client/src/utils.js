@@ -7,3 +7,5 @@ export const STATUS = {
   DELIVERED: 'Đã giao',
   CANCELLED: 'Đã hủy',
 };
+
+export const METHOD = { COD: 'Thanh toán khi nhận hàng', BANK_QR: 'Chuyển khoản QR' };

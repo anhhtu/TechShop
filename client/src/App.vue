@@ -18,7 +18,8 @@ const logout = () => { auth.logout(); router.push('/'); };
       <RouterLink to="/cart" class="hover:text-blue-600">Giỏ hàng ({{ cart.count }})</RouterLink>
       <template v-if="auth.user">
         <RouterLink to="/orders" class="hover:text-blue-600">Đơn hàng</RouterLink>
-        <RouterLink v-if="auth.isAdmin" to="/admin/orders" class="hover:text-blue-600">Quản trị</RouterLink>
+        <RouterLink v-if="auth.isAdmin" to="/admin/products" class="hover:text-blue-600">QL sản phẩm</RouterLink>
+        <RouterLink v-if="auth.isAdmin" to="/admin/orders" class="hover:text-blue-600">QL đơn hàng</RouterLink>
         <span class="text-sm text-gray-500">{{ auth.user.name }}</span>
         <button @click="logout" class="text-red-500 hover:underline">Đăng xuất</button>
       </template>
