@@ -23,6 +23,8 @@ router.post('/login', async (req, res) => {
   const user = await prisma.user.findUnique({ where: { email: email || '' } });
   if (!user || !(await bcrypt.compare(password || '', user.passwordHash)))
     return res.status(401).json({ message: 'Sai email hoặc mật khẩu' });
+  if (!user.isActive)
+    return res.status(403).json({ message: 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.' });
   res.json({ token: sign(user), user: publicUser(user) });
 });
 

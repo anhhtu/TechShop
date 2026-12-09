@@ -13,6 +13,9 @@ const router = createRouter({
     { path: '/orders', component: () => import('../views/OrdersView.vue'), meta: { auth: true } },
     { path: '/admin/orders', component: () => import('../views/AdminOrdersView.vue'), meta: { auth: true, admin: true } },
     { path: '/admin/products', component: () => import('../views/AdminProductsView.vue'), meta: { auth: true, admin: true } },
+    { path: '/admin/categories', component: () => import('../views/AdminCategoriesView.vue'), meta: { auth: true, admin: true } },
+    { path: '/admin', component: () => import('../views/AdminDashboardView.vue'), meta: { auth: true, admin: true } },
+    { path: '/admin/users', component: () => import('../views/AdminUsersView.vue'), meta: { auth: true, admin: true } },
   ],
   scrollBehavior: () => ({ top: 0 }),
 });
@@ -21,6 +24,9 @@ router.beforeEach((to) => {
   const auth = useAuth();
   if (to.meta.auth && !auth.user) return { path: '/login', query: { redirect: to.fullPath } };
   if (to.meta.admin && !auth.isAdmin) return '/';
+    // Admin không mua hàng: các trang giỏ hàng, thanh toán, đơn hàng của khách đưa về trang quản trị
+  if (auth.isAdmin && ['/cart', '/checkout', '/orders', '/payment'].some((p) => to.path.startsWith(p)))
+    return '/admin';
 });
 
 export default router;

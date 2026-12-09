@@ -32,7 +32,7 @@ function textToSpecs(text) {
 }
 
 async function load() {
-  products.value = (await api.get('/products', { params: { limit: 100 } })).data.items;
+  products.value = (await api.get('/products', { params: { limit: 200 } })).data.items;
 }
 
 onMounted(async () => {

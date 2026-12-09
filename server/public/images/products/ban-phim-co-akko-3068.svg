@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(61,70%,96%)"/><stop offset="1" stop-color="hsl(61,60%,84%)"/></linearGradient></defs>
+<rect width="600" height="600" fill="url(#g)"/>
+<circle cx="300" cy="250" r="190" fill="#ffffff" fill-opacity="0.55"/>
+<g transform="translate(150 100) scale(1.5)" fill="none" stroke="hsl(61,45%,32%)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><rect x="15" y="60" width="170" height="85" rx="10"/><path d="M35 82h10M60 82h10M85 82h10M110 82h10M135 82h10M160 82h10M35 102h10M60 102h10M85 102h10M110 102h10M135 102h10M160 102h10M55 125h90"/></g>
+<text x="32" y="56" font-family="Helvetica, Arial, sans-serif" font-size="26" font-weight="700" letter-spacing="2" fill="hsl(61,45%,32%)">AKKO</text>
+<text x="300" y="470" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="30" font-weight="600" fill="#1f2937">Bàn phím cơ AKKO 3068</text>
+</svg>

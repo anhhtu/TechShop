@@ -13,7 +13,7 @@ const filters = reactive({ category: '', q: '', sort: 'newest', page: 1 });
 async function load() {
   loading.value = true;
   try {
-    const { data } = await api.get('/products', { params: { ...filters, limit: 8 } });
+    const { data } = await api.get('/products', { params: { ...filters, limit: 12 } });
     products.value = data.items;
     totalPages.value = data.totalPages;
   } finally {

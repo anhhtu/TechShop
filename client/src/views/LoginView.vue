@@ -15,7 +15,7 @@ async function submit() {
   try {
     if (isRegister.value) await auth.register(form.name, form.email, form.password);
     else await auth.login(form.email, form.password);
-    router.push(route.query.redirect || '/');
+    router.push(route.query.redirect || (auth.isAdmin ? '/admin' : '/'));
   } catch (e) {
     error.value = e.response?.data?.message || 'Có lỗi xảy ra';
   }

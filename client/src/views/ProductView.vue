@@ -1,23 +1,32 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../services/api';
 import { money } from '../utils';
 import { useCart } from '../stores/cart';
+import { useAuth } from '../stores/auth';
 
+const auth = useAuth();
 const route = useRoute();
 const cart = useCart();
 const product = ref(null);
 const qty = ref(1);
 const error = ref('');
 
-onMounted(async () => {
+async function load(slug) {
+  product.value = null;
+  error.value = '';
+  qty.value = 1;
   try {
-    product.value = (await api.get(`/products/${route.params.slug}`)).data;
+    const { data } = await api.get(`/products/${slug}`);
+    if (route.params.slug === slug) product.value = data; // bỏ qua kết quả cũ nếu khách đã chuyển sản phẩm khác
   } catch {
-    error.value = 'Không tìm thấy sản phẩm';
+    if (route.params.slug === slug) error.value = 'Không tìm thấy sản phẩm';
   }
-});
+}
+
+// Theo dõi slug: bấm từ sản phẩm này sang sản phẩm khác (cùng một component) vẫn tải lại dữ liệu
+watch(() => route.params.slug, (slug) => { if (slug) load(slug); }, { immediate: true });
 </script>
 
 <template>
@@ -42,7 +51,7 @@ onMounted(async () => {
         </tr>
       </table>
 
-      <div class="flex items-center gap-3 mt-6">
+      <div v-if="!auth.isAdmin" class="flex items-center gap-3 mt-6">
         <input type="number" min="1" :max="product.stock" v-model.number="qty" class="w-20 border rounded px-2 py-2" />
         <button @click="cart.add(product, qty)" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">
           Thêm vào giỏ
