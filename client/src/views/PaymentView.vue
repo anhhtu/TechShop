@@ -41,7 +41,15 @@ async function confirmPaid() {
   <p v-if="error && !order" class="text-red-500">{{ error }}</p>
 
   <div v-else-if="order" class="max-w-md mx-auto bg-white rounded-lg shadow p-6 text-center">
-    <template v-if="order.paymentStatus === 'PAID'">
+    <template v-if="order.status === 'CANCELLED'">
+      <div class="text-red-500 text-5xl mb-2">×</div>
+      <h1 class="text-xl font-bold">Đơn hàng đã bị hủy</h1>
+      <p class="mt-2 text-gray-600">Đơn hàng #{{ order.id }} không còn cần thanh toán.</p>
+      <RouterLink to="/orders" class="inline-block mt-5 bg-blue-600 text-white px-6 py-2 rounded">Xem đơn hàng
+      </RouterLink>
+    </template>
+
+    <template v-else-if="order.paymentStatus === 'PAID'">
       <div class="text-green-600 text-5xl mb-2">✓</div>
       <h1 class="text-xl font-bold">Thanh toán thành công</h1>
       <p class="mt-2">Đơn hàng #{{ order.id }} đã thanh toán {{ money(order.total) }}.</p>

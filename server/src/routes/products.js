@@ -1,12 +1,13 @@
 const router = require('express').Router();
 const prisma = require('../prisma');
-const { auth, admin } = require('../middleware/auth');
+const { auth, admin, optionalAuth } = require('../middleware/auth');
 const { slugify } = require('../utils');
 
-// ---------- Công khai ----------
-router.get('/', async (req, res) => {
-  const { category, q, minPrice, maxPrice, sort = 'newest', page = 1, limit = 12 } = req.query;
+// Danh sách: khách chỉ thấy sản phẩm còn hàng; admin thêm all=1 để xem toàn bộ (trang quản lý)
+router.get('/', optionalAuth, async (req, res) => {
+  const { category, q, minPrice, maxPrice, sort = 'newest', page = 1, limit = 12, all } = req.query;
   const where = {};
+  if (!(all === '1' && req.user?.role === 'ADMIN')) where.stock = { gt: 0 };
   if (category) where.category = { slug: category };
   if (q) where.OR = [
     { name: { contains: q, mode: 'insensitive' } },
@@ -29,12 +30,23 @@ router.get('/', async (req, res) => {
   res.json({ items, total, page: Number(page), totalPages: Math.ceil(total / take) });
 });
 
-router.get('/:slug', async (req, res) => {
+// Kiểm tra nhanh tồn kho và giá hiện tại (giỏ hàng dùng): GET /api/products/stock?ids=1,2,3
+router.get('/stock', async (req, res) => {
+  const ids = String(req.query.ids || '').split(',').map(Number).filter(Number.isInteger).slice(0, 50);
+  res.json(await prisma.product.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, stock: true, price: true, salePrice: true },
+  }));
+});
+
+// Chi tiết: sản phẩm hết hàng chỉ admin xem được
+router.get('/:slug', optionalAuth, async (req, res) => {
   const product = await prisma.product.findUnique({
     where: { slug: req.params.slug },
     include: { category: true },
   });
-  if (!product) return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
+  if (!product || (product.stock <= 0 && req.user?.role !== 'ADMIN'))
+    return res.status(404).json({ message: 'Sản phẩm không tồn tại hoặc đã hết hàng' });
   res.json(product);
 });
 

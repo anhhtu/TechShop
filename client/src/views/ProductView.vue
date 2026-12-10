@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, RouterLink } from 'vue-router';
 import api from '../services/api';
 import { money } from '../utils';
 import { useCart } from '../stores/cart';
@@ -20,8 +20,8 @@ async function load(slug) {
   try {
     const { data } = await api.get(`/products/${slug}`);
     if (route.params.slug === slug) product.value = data; // bỏ qua kết quả cũ nếu khách đã chuyển sản phẩm khác
-  } catch {
-    if (route.params.slug === slug) error.value = 'Không tìm thấy sản phẩm';
+  } catch (e) {
+    if (route.params.slug === slug) error.value = e.response?.data?.message || 'Không tìm thấy sản phẩm';
   }
 }
 
@@ -30,7 +30,10 @@ watch(() => route.params.slug, (slug) => { if (slug) load(slug); }, { immediate:
 </script>
 
 <template>
-  <p v-if="error">{{ error }}</p>
+  <div v-if="error" class="text-center py-10">
+    <p class="text-gray-600">{{ error }}</p>
+    <RouterLink to="/" class="inline-block mt-4 bg-blue-600 text-white px-5 py-2 rounded">Về trang chủ</RouterLink>
+  </div>
   <div v-else-if="product" class="grid md:grid-cols-2 gap-8 bg-white p-6 rounded-lg shadow">
     <img :src="product.imageUrl" class="w-full rounded" />
     <div>

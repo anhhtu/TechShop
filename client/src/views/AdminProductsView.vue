@@ -32,7 +32,7 @@ function textToSpecs(text) {
 }
 
 async function load() {
-  products.value = (await api.get('/products', { params: { limit: 200 } })).data.items;
+  products.value = (await api.get('/products', { params: { limit: 200, all: 1 } })).data.items;
 }
 
 onMounted(async () => {
@@ -106,7 +106,9 @@ async function remove(p) {
             {{ money(p.salePrice ?? p.price) }}
             <span v-if="p.salePrice" class="text-gray-400 line-through ml-1">{{ money(p.price) }}</span>
           </td>
-          <td :class="p.stock === 0 ? 'text-red-500 font-bold' : ''">{{ p.stock }}</td>
+          <td :class="p.stock === 0 ? 'text-red-500 font-bold' : ''">
+            {{ p.stock }}<span v-if="p.stock === 0" class="ml-1 text-xs font-normal">(đang ẩn)</span>
+          </td>
           <td class="text-right pr-3 whitespace-nowrap">
             <button @click="openEdit(p)" class="text-blue-600 mr-3">Sửa</button>
             <button @click="remove(p)" class="text-red-500">Xóa</button>

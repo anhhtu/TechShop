@@ -145,6 +145,39 @@ router.post('/:id/pay', auth, async (req, res) => {
   res.json(updated);
 });
 
+// Khách tự hủy đơn khi đơn còn "Chờ xác nhận"
+router.post('/:id/cancel', auth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
+  try {
+    const order = await prisma.$transaction(async (tx) => {
+      const mine = await tx.order.findFirst({ where: { id, userId: req.user.id }, include: { items: true } });
+      if (!mine) throw Object.assign(new Error('Không tìm thấy đơn hàng'), { http: 404 });
+      if (mine.status === 'CANCELLED')
+        throw Object.assign(new Error('Đơn hàng đã được hủy trước đó'), { http: 400 });
+
+      // Cập nhật có điều kiện: chỉ thành công nếu đơn VẪN đang "Chờ xác nhận"
+      // (tránh trùng với lúc cửa hàng vừa xác nhận đơn)
+      const r = await tx.order.updateMany({
+        where: { id, userId: req.user.id, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      if (r.count === 0)
+        throw Object.assign(
+          new Error('Đơn hàng đã được cửa hàng xác nhận nên không thể tự hủy. Vui lòng liên hệ cửa hàng.'),
+          { http: 409 },
+        );
+
+      for (const i of mine.items)
+        await tx.product.update({ where: { id: i.productId }, data: { stock: { increment: i.quantity } } });
+      return tx.order.findUnique({ where: { id } });
+    });
+    res.json(order);
+  } catch (e) {
+    res.status(e.http || 400).json({ message: e.message });
+  }
+});
+
 // Quản trị: đổi trạng thái theo quy trình. Giao thành công thì coi như đã thu tiền; hủy thì hoàn tồn kho.
 router.patch('/:id/status', auth, admin, async (req, res) => {
   const { status } = req.body;
@@ -160,13 +193,23 @@ router.patch('/:id/status', auth, admin, async (req, res) => {
           new Error(`Không thể chuyển đơn từ "${LABEL[current.status]}" sang "${LABEL[status]}"`),
           { http: 400 },
         );
+
+      const data = { status };
+      if (status === 'DELIVERED') data.paymentStatus = 'PAID';
+
+      // Chỉ ghi nếu đơn vẫn ở trạng thái vừa đọc (khách có thể vừa tự hủy)
+      const r = await tx.order.updateMany({ where: { id: current.id, status: current.status }, data });
+      if (r.count === 0)
+        throw Object.assign(
+          new Error('Đơn hàng vừa được thay đổi (có thể khách vừa hủy). Vui lòng tải lại danh sách.'),
+          { http: 409 },
+        );
+
       if (status === 'CANCELLED') {
         for (const i of current.items)
           await tx.product.update({ where: { id: i.productId }, data: { stock: { increment: i.quantity } } });
       }
-      const data = { status };
-      if (status === 'DELIVERED') data.paymentStatus = 'PAID';
-      return tx.order.update({ where: { id: current.id }, data });
+      return tx.order.findUnique({ where: { id: current.id } });
     });
     res.json(updated);
   } catch (e) {
