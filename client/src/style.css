@@ -1,1 +1,6 @@
 @import "tailwindcss";
+@media print {
+  header, .fixed { display: none !important; }
+  body { background: #fff !important; }
+}
+@page { size: A4; margin: 12mm; }

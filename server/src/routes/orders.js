@@ -1,8 +1,30 @@
 const router = require('express').Router();
 const prisma = require('../prisma');
 const { auth, admin } = require('../middleware/auth');
+const { norm } = require('../services/nlu');
 
 const STATUSES = ['PENDING', 'CONFIRMED', 'SHIPPING', 'DELIVERED', 'CANCELLED'];
+const LABEL = {
+  PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', SHIPPING: 'Đang giao',
+  DELIVERED: 'Đã giao', CANCELLED: 'Đã hủy',
+};
+// Quy tắc chuyển trạng thái: chỉ đi tiếp theo quy trình, đơn đã giao hoặc đã hủy là trạng thái cuối
+const NEXT = {
+  PENDING: ['CONFIRMED', 'CANCELLED'],
+  CONFIRMED: ['SHIPPING', 'CANCELLED'],
+  SHIPPING: ['DELIVERED', 'CANCELLED'],
+  DELIVERED: [],
+  CANCELLED: [],
+};
+const ORDER_BY = {
+  newest: { createdAt: 'desc' }, oldest: { createdAt: 'asc' },
+  total_desc: { total: 'desc' }, total_asc: { total: 'asc' },
+};
+const itemInclude = {
+  user: { select: { name: true, email: true } },
+  items: { include: { product: { select: { id: true, name: true, slug: true, imageUrl: true } } } },
+};
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 
 // Khách đặt hàng: items = [{ productId, quantity }], paymentMethod = COD | BANK_QR
 router.post('/', auth, async (req, res) => {
@@ -47,21 +69,60 @@ router.get('/me', auth, async (req, res) => {
   res.json(orders);
 });
 
-// Quản trị: xem tất cả đơn
-router.get('/', auth, admin, async (_req, res) => {
-  const orders = await prisma.order.findMany({
-    orderBy: { createdAt: 'desc' },
-    include: { user: { select: { name: true, email: true } }, items: { include: { product: true } } },
-  });
-  res.json(orders);
+// Quản trị: danh sách đơn có tìm kiếm, lọc, phân trang
+// GET /api/orders?q=&status=&payment=&from=&to=&sort=&page=&limit=
+router.get('/', auth, admin, async (req, res) => {
+  const { q = '', status, payment, from, to, sort = 'newest', page = 1, limit = 10 } = req.query;
+
+  // base: điều kiện chung, không gồm trạng thái (dùng để đếm số đơn theo từng trạng thái)
+  const base = {};
+  const search = String(q).trim().replace(/^#/, '');
+  if (search) {
+    const or = [];
+    if (/^\d{1,9}$/.test(search)) or.push({ id: Number(search) }); // theo mã đơn
+    // Theo tên sản phẩm, không phân biệt hoa thường và dấu
+    const key = norm(search);
+    const products = await prisma.product.findMany({ select: { id: true, name: true } });
+    const ids = products.filter((p) => norm(p.name).includes(key)).map((p) => p.id);
+    if (ids.length) or.push({ items: { some: { productId: { in: ids } } } });
+    base.OR = or.length ? or : [{ id: -1 }]; // không khớp gì thì trả về rỗng
+  }
+  if (payment === 'PAID' || payment === 'UNPAID') base.paymentStatus = payment;
+  if (isDate(from) || isDate(to)) {
+    const range = {};
+    const start = isDate(from) ? new Date(`${from}T00:00:00+07:00`) : null;
+    const end = isDate(to) ? new Date(`${to}T23:59:59.999+07:00`) : null;
+    if (start && !isNaN(start)) range.gte = start;
+    if (end && !isNaN(end)) range.lte = end;
+    if (Object.keys(range).length) base.createdAt = range;
+  }
+  const where = STATUSES.includes(status) ? { ...base, status } : base;
+
+  const take = Math.min(Number(limit) || 10, 50);
+  const pageNo = Math.max(Number(page) || 1, 1);
+
+  const [items, total, grouped] = await Promise.all([
+    prisma.order.findMany({
+      where, orderBy: ORDER_BY[sort] || ORDER_BY.newest,
+      take, skip: (pageNo - 1) * take, include: itemInclude,
+    }),
+    prisma.order.count({ where }),
+    prisma.order.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
+  ]);
+
+  const counts = { ALL: 0, ...Object.fromEntries(STATUSES.map((s) => [s, 0])) };
+  for (const g of grouped) { counts[g.status] = g._count._all; counts.ALL += g._count._all; }
+
+  res.json({ items, total, page: pageNo, totalPages: Math.max(1, Math.ceil(total / take)), counts });
 });
 
-// Khách xem một đơn của mình (trang thanh toán dùng route này). Phải đặt SAU '/me'.
+// Xem một đơn: khách chỉ xem đơn của mình, admin xem được mọi đơn. Phải đặt SAU '/me'.
 router.get('/:id', auth, async (req, res) => {
-  const order = await prisma.order.findFirst({
-    where: { id: Number(req.params.id), userId: req.user.id },
-    include: { items: { include: { product: true } } },
-  });
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
+  const where = { id };
+  if (req.user.role !== 'ADMIN') where.userId = req.user.id;
+  const order = await prisma.order.findFirst({ where, include: itemInclude });
   if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
   res.json(order);
 });
@@ -84,16 +145,33 @@ router.post('/:id/pay', auth, async (req, res) => {
   res.json(updated);
 });
 
-// Quản trị: đổi trạng thái đơn (giao thành công thì coi như đã thu tiền)
+// Quản trị: đổi trạng thái theo quy trình. Giao thành công thì coi như đã thu tiền; hủy thì hoàn tồn kho.
 router.patch('/:id/status', auth, admin, async (req, res) => {
   const { status } = req.body;
   if (!STATUSES.includes(status)) return res.status(400).json({ message: 'Trạng thái không hợp lệ' });
-  const current = await prisma.order.findUnique({ where: { id: Number(req.params.id) } });
-  if (!current) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
-
-  const data = { status };
-  if (status === 'DELIVERED') data.paymentStatus = 'PAID';
-  res.json(await prisma.order.update({ where: { id: current.id }, data }));
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const current = await tx.order.findUnique({
+        where: { id: Number(req.params.id) }, include: { items: true },
+      });
+      if (!current) throw Object.assign(new Error('Không tìm thấy đơn hàng'), { http: 404 });
+      if (!NEXT[current.status].includes(status))
+        throw Object.assign(
+          new Error(`Không thể chuyển đơn từ "${LABEL[current.status]}" sang "${LABEL[status]}"`),
+          { http: 400 },
+        );
+      if (status === 'CANCELLED') {
+        for (const i of current.items)
+          await tx.product.update({ where: { id: i.productId }, data: { stock: { increment: i.quantity } } });
+      }
+      const data = { status };
+      if (status === 'DELIVERED') data.paymentStatus = 'PAID';
+      return tx.order.update({ where: { id: current.id }, data });
+    });
+    res.json(updated);
+  } catch (e) {
+    res.status(e.http || 400).json({ message: e.message });
+  }
 });
 
 module.exports = router;
