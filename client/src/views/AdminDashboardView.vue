@@ -3,10 +3,12 @@ import { ref, reactive, computed, watch, onMounted } from 'vue';
 import { RouterLink } from 'vue-router';
 import api from '../services/api';
 import BaseChart from '../components/BaseChart.vue';
-import { money, STATUS } from '../utils';
+import { money, STATUS, STATUS_STYLE } from '../utils';
+import { Banknote, CircleCheck, ClipboardList, Receipt, Package, CircleAlert, ArrowRight } from '../icons';
 
 const fmt = (d) => d.toLocaleDateString('en-CA'); // YYYY-MM-DD theo giờ máy
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+const PRESETS = [{ n: 7, label: '7 ngày' }, { n: 30, label: '30 ngày' }, { n: 90, label: '90 ngày' }, { n: 365, label: '1 năm' }];
 
 const filters = reactive({ from: fmt(daysAgo(29)), to: fmt(new Date()), categoryId: '' });
 const categories = ref([]);
@@ -27,178 +29,198 @@ async function load() {
 }
 
 const preset = (n) => { filters.from = fmt(daysAgo(n - 1)); filters.to = fmt(new Date()); };
+const activePreset = computed(() =>
+  PRESETS.find((p) => filters.to === fmt(new Date()) && filters.from === fmt(daysAgo(p.n - 1)))?.n);
+
 watch(filters, load, { deep: true });
 onMounted(async () => {
   categories.value = (await api.get('/categories')).data;
   load();
 });
 
-// ---- Số liệu tổng quan ----
 const kpis = computed(() => {
   const k = stats.value.kpi;
+  const paidPct = k.revenue ? Math.round((k.paidRevenue / k.revenue) * 100) : 0;
   return [
-    { label: 'Doanh thu (đơn không hủy)', value: money(k.revenue), color: 'text-blue-600' },
-    { label: 'Đã thanh toán', value: money(k.paidRevenue), color: 'text-green-600' },
-    { label: 'Số đơn hàng', value: k.orders },
-    { label: 'Giá trị TB mỗi đơn', value: money(k.avgOrder) },
-    { label: 'Sản phẩm đã bán', value: k.itemsSold },
-    { label: 'Khách hàng mới', value: k.newUsers },
+    { label: 'Doanh thu', hint: 'Các đơn không bị hủy', value: money(k.revenue), icon: Banknote, tone: 'bg-brand-50 text-brand-600', span: 'col-span-2 lg:col-span-2 xl:col-span-1' },
+    { label: 'Đã thanh toán', hint: `${paidPct}% doanh thu`, value: money(k.paidRevenue), icon: CircleCheck, tone: 'bg-emerald-50 text-emerald-600', span: 'lg:col-span-2 xl:col-span-1' },
+    { label: 'Giá trị TB mỗi đơn', hint: 'Doanh thu / số đơn', value: money(k.avgOrder), icon: Receipt, tone: 'bg-amber-50 text-amber-600', span: 'lg:col-span-2 xl:col-span-1' },
+    { label: 'Số đơn hàng', hint: 'Không tính đơn hủy', value: k.orders, icon: ClipboardList, tone: 'bg-sky-50 text-sky-600', span: 'lg:col-span-3 xl:col-span-1' },
+    { label: 'Sản phẩm đã bán', hint: 'Tổng số lượng', value: k.itemsSold, icon: Package, tone: 'bg-violet-50 text-violet-600', span: 'lg:col-span-3 xl:col-span-1' },
   ];
 });
 
+// Cỡ chữ giảm dần theo độ dài để số tiền lớn luôn hiển thị đủ
+const valueSize = (v) => {
+  const n = String(v).length;
+  return n > 14 ? 'text-base' : n > 11 ? 'text-lg' : 'text-xl';
+};
+
+const maxRevenue = computed(() => Math.max(1, ...stats.value.topProducts.map((p) => p.revenue)));
+
 // ---- Biểu đồ ----
-const COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c'];
-const STATUS_COLOR = { PENDING: '#f59e0b', CONFIRMED: '#2563eb', SHIPPING: '#7c3aed', DELIVERED: '#16a34a', CANCELLED: '#dc2626' };
+const COLORS = ['#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#84cc16', '#f97316'];
+const STATUS_COLOR = { PENDING: '#f59e0b', CONFIRMED: '#0ea5e9', SHIPPING: '#8b5cf6', DELIVERED: '#10b981', CANCELLED: '#ef4444' };
 const label = (key) => (key.length === 7 ? `${key.slice(5)}/${key.slice(0, 4)}` : `${key.slice(8)}/${key.slice(5, 7)}`);
 
 const timeData = computed(() => ({
   labels: stats.value.series.map((s) => label(s.key)),
   datasets: [
-    { type: 'bar', label: 'Doanh thu', data: stats.value.series.map((s) => s.revenue), backgroundColor: '#2563eb', yAxisID: 'y', order: 2 },
-    { type: 'line', label: 'Số đơn', data: stats.value.series.map((s) => s.orders), borderColor: '#f59e0b', backgroundColor: '#f59e0b', yAxisID: 'y1', tension: 0.3, order: 1 },
+    { type: 'bar', label: 'Doanh thu', data: stats.value.series.map((s) => s.revenue), backgroundColor: '#6366f1', borderRadius: 6, yAxisID: 'y', order: 2 },
+    { type: 'line', label: 'Số đơn', data: stats.value.series.map((s) => s.orders), borderColor: '#f59e0b', backgroundColor: '#f59e0b', yAxisID: 'y1', tension: 0.35, pointRadius: 2, order: 1 },
   ],
 }));
 const timeOptions = {
   interaction: { mode: 'index', intersect: false },
   scales: {
-    y: { position: 'left', ticks: { callback: (v) => `${v / 1e6}tr` } },
+    x: { grid: { display: false } },
+    y: { position: 'left', ticks: { callback: (v) => `${v / 1e6}tr` }, grid: { color: '#f1f5f9' } },
     y1: { position: 'right', grid: { drawOnChartArea: false }, ticks: { precision: 0 } },
   },
   plugins: {
     tooltip: {
-      callbacks: {
-        label: (c) => (c.dataset.yAxisID === 'y' ? `Doanh thu: ${money(c.parsed.y)}` : `Số đơn: ${c.parsed.y}`),
-      },
+      callbacks: { label: (c) => (c.dataset.yAxisID === 'y' ? `Doanh thu: ${money(c.parsed.y)}` : `Số đơn: ${c.parsed.y}`) },
     },
   },
 };
 
 const catData = computed(() => ({
   labels: stats.value.byCategory.map((c) => c.name),
-  datasets: [{ data: stats.value.byCategory.map((c) => c.revenue), backgroundColor: COLORS }],
+  datasets: [{ data: stats.value.byCategory.map((c) => c.revenue), backgroundColor: COLORS, borderWidth: 2, borderColor: '#fff' }],
 }));
 const catOptions = {
-  plugins: {
-    legend: { position: 'bottom' },
-    tooltip: { callbacks: { label: (c) => `${c.label}: ${money(c.parsed)}` } },
-  },
+  cutout: '62%',
+  plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => `${c.label}: ${money(c.parsed)}` } } },
 };
 
 const statusData = computed(() => {
   const keys = Object.keys(STATUS);
   return {
     labels: keys.map((k) => STATUS[k]),
-    datasets: [{ data: keys.map((k) => stats.value.statusCounts[k] || 0), backgroundColor: keys.map((k) => STATUS_COLOR[k]) }],
+    datasets: [{ data: keys.map((k) => stats.value.statusCounts[k] || 0), backgroundColor: keys.map((k) => STATUS_COLOR[k]), borderWidth: 2, borderColor: '#fff' }],
   };
 });
 const statusOptions = {
-  plugins: {
-    legend: { position: 'bottom' },
-    tooltip: { callbacks: { label: (c) => `${c.label}: ${c.parsed} đơn` } },
-  },
+  cutout: '62%',
+  plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => `${c.label}: ${c.parsed} đơn` } } },
 };
 </script>
 
 <template>
-  <div class="flex flex-wrap items-end gap-3 mb-5">
-    <h1 class="text-xl font-bold mr-auto">Thống kê</h1>
-    <div class="flex gap-2">
-      <button v-for="n in [7, 30, 90, 365]" :key="n" @click="preset(n)"
-        class="px-3 py-1 rounded border bg-white hover:bg-gray-100 text-sm">{{ n === 365 ? '1 năm' : n + ' ngày' }}</button>
-    </div>
-    <label class="text-sm">Từ
-      <input type="date" v-model="filters.from" class="border rounded px-2 py-1 bg-white" />
-    </label>
-    <label class="text-sm">Đến
-      <input type="date" v-model="filters.to" class="border rounded px-2 py-1 bg-white" />
-    </label>
-    <select v-model="filters.categoryId" class="border rounded px-2 py-1.5 bg-white text-sm">
-      <option value="">Tất cả danh mục</option>
-      <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
-    </select>
-  </div>
-
-  <p v-if="error" class="text-red-500 mb-3">{{ error }}</p>
-  <p v-if="loading && !stats" class="text-gray-500">Đang tải...</p>
-
-  <div v-if="stats" :class="{ 'opacity-60': loading }">
-    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">
-      <div v-for="k in kpis" :key="k.label" class="bg-white rounded-lg shadow p-4">
-        <p class="text-xs text-gray-500">{{ k.label }}</p>
-        <p class="text-lg font-bold mt-1" :class="k.color">{{ k.value }}</p>
+  <div class="space-y-5">
+    <div class="card flex flex-wrap items-center gap-3 p-4">
+      <div class="flex rounded-xl bg-slate-100 p-1">
+        <button v-for="p in PRESETS" :key="p.n" @click="preset(p.n)"
+          class="rounded-lg px-3.5 py-1.5 text-sm font-semibold transition"
+          :class="activePreset === p.n ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'">{{ p.label }}</button>
       </div>
+      <label class="flex items-center gap-2 text-sm text-slate-500">Từ <input type="date" v-model="filters.from" class="input w-auto" /></label>
+      <label class="flex items-center gap-2 text-sm text-slate-500">Đến <input type="date" v-model="filters.to" class="input w-auto" /></label>
+      <select v-model="filters.categoryId" class="input w-auto sm:ml-auto">
+        <option value="">Tất cả danh mục</option>
+        <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
+      </select>
     </div>
 
-    <p v-if="!stats.kpi.orders"
-      class="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded p-3 mb-5 text-sm">
-      Không có đơn hàng nào trong khoảng thời gian này. Hãy chọn khoảng thời gian khác{{ filters.categoryId ? ' hoặc danh mục khác' : '' }}.
-    </p>
+    <p v-if="error" class="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{{ error }}</p>
 
-    <div class="grid lg:grid-cols-3 gap-4 mb-4">
-      <div class="bg-white rounded-lg shadow p-4 lg:col-span-2">
-        <h2 class="font-semibold mb-2">Doanh thu và số đơn theo {{ stats.range.group === 'day' ? 'ngày' : 'tháng' }}</h2>
-        <BaseChart type="bar" :data="timeData" :options="timeOptions" />
-      </div>
-      <div class="bg-white rounded-lg shadow p-4">
-        <h2 class="font-semibold mb-2">Doanh thu theo danh mục</h2>
-        <BaseChart type="doughnut" :data="catData" :options="catOptions" />
-      </div>
+    <div v-if="loading && !stats" class="grid grid-cols-2 gap-4 lg:grid-cols-6 xl:grid-cols-5">
+      <div v-for="n in 5" :key="n" class="skeleton h-28" :class="n === 1 ? 'col-span-2 lg:col-span-2 xl:col-span-1' : n <= 3 ? 'lg:col-span-2 xl:col-span-1' : 'lg:col-span-3 xl:col-span-1'"></div>
     </div>
 
-    <div class="grid lg:grid-cols-3 gap-4 mb-4">
-      <div class="bg-white rounded-lg shadow p-4">
-        <h2 class="font-semibold mb-2">Đơn hàng theo trạng thái</h2>
-        <BaseChart type="doughnut" :data="statusData" :options="statusOptions" />
+    <div v-if="stats" class="space-y-5 transition-opacity" :class="{ 'opacity-60': loading }">
+      <div class="grid grid-cols-2 gap-4 lg:grid-cols-6 xl:grid-cols-5">
+        <div v-for="(k, i) in kpis" :key="k.label" :class="k.span"
+          class="card animate-fade-up p-4 transition hover:-translate-y-0.5 hover:shadow-lg" :style="{ animationDelay: `${i * 60}ms` }">
+          <span class="flex h-10 w-10 items-center justify-center rounded-xl" :class="k.tone"><component :is="k.icon" class="h-5 w-5" /></span>
+          <p class="mt-3 text-xs font-medium text-slate-500">{{ k.label }}</p>
+          <p class="truncate font-extrabold text-slate-900" :class="valueSize(k.value)" :title="String(k.value)">{{ k.value }}</p>
+          <p class="truncate text-xs text-slate-400">{{ k.hint }}</p>
+        </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow p-4">
-        <h2 class="font-semibold mb-2">Top 5 sản phẩm theo doanh thu</h2>
-        <table class="w-full text-sm">
-          <thead class="text-left text-gray-500"><tr><th class="py-1">Sản phẩm</th><th>SL</th><th class="text-right">Doanh thu</th></tr></thead>
-          <tbody>
-            <tr v-for="p in stats.topProducts" :key="p.name" class="border-t">
-              <td class="py-1.5 pr-2">{{ p.name }}</td>
-              <td>{{ p.quantity }}</td>
-              <td class="text-right whitespace-nowrap">{{ money(p.revenue) }}</td>
-            </tr>
-            <tr v-if="!stats.topProducts.length"><td colspan="3" class="py-2 text-gray-500">Chưa có dữ liệu</td></tr>
-          </tbody>
-        </table>
+      <p v-if="!stats.kpi.orders" class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+        <CircleAlert class="h-4 w-4 shrink-0" />
+        Không có đơn hàng nào trong khoảng thời gian này. Hãy chọn khoảng thời gian{{ filters.categoryId ? ' hoặc danh mục' : '' }} khác.
+      </p>
+
+      <div class="grid gap-5 lg:grid-cols-3">
+        <div class="card p-5 lg:col-span-2">
+          <h2 class="font-bold text-slate-900">Doanh thu và số đơn theo {{ stats.range.group === 'day' ? 'ngày' : 'tháng' }}</h2>
+          <p class="mb-3 text-xs text-slate-400">Cột: doanh thu · Đường: số đơn hàng</p>
+          <BaseChart type="bar" :data="timeData" :options="timeOptions" />
+        </div>
+        <div class="card p-5">
+          <h2 class="font-bold text-slate-900">Doanh thu theo danh mục</h2>
+          <p class="mb-3 text-xs text-slate-400">Tỷ trọng đóng góp doanh thu</p>
+          <BaseChart type="doughnut" :data="catData" :options="catOptions" />
+        </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow p-4">
-        <h2 class="font-semibold mb-2">Sắp hết hàng (tồn ≤ 5)</h2>
-        <table class="w-full text-sm">
-          <tbody>
-            <tr v-for="p in stats.lowStock" :key="p.id" class="border-t">
-              <td class="py-1.5 pr-2"><RouterLink :to="`/product/${p.slug}`" class="hover:text-blue-600">{{ p.name }}</RouterLink></td>
-              <td class="text-right font-bold" :class="p.stock === 0 ? 'text-red-500' : 'text-orange-500'">{{ p.stock }}</td>
-            </tr>
-            <tr v-if="!stats.lowStock.length"><td class="py-2 text-gray-500">Không có sản phẩm nào sắp hết hàng</td></tr>
-          </tbody>
-        </table>
+      <div class="grid gap-5 lg:grid-cols-3">
+        <div class="card p-5">
+          <h2 class="font-bold text-slate-900">Đơn hàng theo trạng thái</h2>
+          <p class="mb-3 text-xs text-slate-400">Tất cả đơn trong kỳ, kể cả đơn hủy</p>
+          <BaseChart type="doughnut" :data="statusData" :options="statusOptions" />
+        </div>
+
+        <div class="card p-5">
+          <h2 class="font-bold text-slate-900">Top 5 sản phẩm theo doanh thu</h2>
+          <ol class="mt-4 space-y-4">
+            <li v-for="(p, i) in stats.topProducts" :key="p.name" class="flex items-start gap-3">
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold"
+                :class="i === 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'">{{ i + 1 }}</span>
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-semibold text-slate-800">{{ p.name }}</p>
+                <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                  <div class="h-full rounded-full bg-linear-to-r from-brand-500 to-violet-500 transition-all duration-700" :style="{ width: `${(p.revenue / maxRevenue) * 100}%` }"></div>
+                </div>
+                <p class="mt-1 text-xs text-slate-500">{{ p.quantity }} đã bán · <b class="text-slate-700">{{ money(p.revenue) }}</b></p>
+              </div>
+            </li>
+            <li v-if="!stats.topProducts.length" class="text-sm text-slate-400">Chưa có dữ liệu</li>
+          </ol>
+        </div>
+
+        <div class="card p-5">
+          <div class="flex items-center justify-between">
+            <h2 class="font-bold text-slate-900">Sắp hết hàng</h2>
+            <RouterLink to="/admin/products" class="text-xs font-semibold text-brand-600 hover:underline">Nhập hàng</RouterLink>
+          </div>
+          <p class="text-xs text-slate-400">Tồn kho từ 5 trở xuống</p>
+          <ul class="mt-3 divide-y">
+            <li v-for="p in stats.lowStock" :key="p.id" class="flex items-center gap-3 py-2.5">
+              <span class="min-w-0 flex-1 truncate text-sm text-slate-700">{{ p.name }}</span>
+              <span class="badge" :class="p.stock === 0 ? 'bg-rose-50 text-rose-700 ring-rose-200' : 'bg-amber-50 text-amber-700 ring-amber-200'">
+                {{ p.stock === 0 ? 'Hết hàng' : `Còn ${p.stock}` }}
+              </span>
+            </li>
+            <li v-if="!stats.lowStock.length" class="py-3 text-sm text-slate-400">Không có sản phẩm nào sắp hết hàng</li>
+          </ul>
+        </div>
       </div>
+
+      <div class="card overflow-hidden">
+        <div class="flex items-center justify-between px-5 py-4">
+          <h2 class="font-bold text-slate-900">Đơn hàng gần đây</h2>
+          <RouterLink to="/admin/orders" class="btn btn-soft btn-sm">Xem tất cả <ArrowRight class="h-4 w-4" /></RouterLink>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <tbody class="divide-y">
+              <tr v-for="o in stats.recentOrders" :key="o.id" class="transition hover:bg-slate-50/70">
+                <td class="px-5 py-3 font-semibold text-slate-800">#{{ o.id }}</td>
+                <td class="px-3 py-3 text-slate-700">{{ o.receiver }}</td>
+                <td class="px-3 py-3 text-slate-500">{{ new Date(o.createdAt).toLocaleString('vi-VN') }}</td>
+                <td class="px-3 py-3 font-semibold">{{ money(o.total) }}</td>
+                <td class="px-5 py-3 text-right"><span class="badge" :class="STATUS_STYLE[o.status]">{{ STATUS[o.status] }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <p class="text-xs text-slate-400">Doanh thu tính trên các đơn không bị hủy. Khi chọn một danh mục, chỉ tính phần hàng thuộc danh mục đó. Mục "Sắp hết hàng" không phụ thuộc bộ lọc danh mục.</p>
     </div>
-
-    <div class="bg-white rounded-lg shadow p-4">
-      <div class="flex justify-between mb-2">
-        <h2 class="font-semibold">Đơn hàng gần đây</h2>
-        <RouterLink to="/admin/orders" class="text-sm text-blue-600">Xem tất cả</RouterLink>
-      </div>
-      <table class="w-full text-sm">
-        <tbody>
-          <tr v-for="o in stats.recentOrders" :key="o.id" class="border-t">
-            <td class="py-1.5">#{{ o.id }}</td>
-            <td>{{ o.receiver }}</td>
-            <td>{{ new Date(o.createdAt).toLocaleString('vi-VN') }}</td>
-            <td>{{ money(o.total) }}</td>
-            <td class="text-right">{{ STATUS[o.status] }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <p class="text-xs text-gray-500 mt-3">
-      Doanh thu tính trên các đơn không bị hủy. Khi chọn một danh mục, chỉ tính phần hàng thuộc danh mục đó. "Khách hàng mới" và "Sắp hết hàng" không phụ thuộc bộ lọc danh mục.
-    </p>
   </div>
 </template>

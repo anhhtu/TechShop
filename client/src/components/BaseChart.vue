@@ -3,6 +3,9 @@ import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Chart, registerables } from 'chart.js';
 
 Chart.register(...registerables);
+Chart.defaults.font.family = "'Inter Variable', ui-sans-serif, system-ui, sans-serif";
+Chart.defaults.color = '#64748b';
+Chart.defaults.plugins.legend.labels.usePointStyle = true;
 
 const props = defineProps({
   type: { type: String, required: true },

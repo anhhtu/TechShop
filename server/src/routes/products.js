@@ -3,32 +3,56 @@ const prisma = require('../prisma');
 const { auth, admin, optionalAuth } = require('../middleware/auth');
 const { slugify } = require('../utils');
 const { removeUploadedImage, placeholderImage } = require('../services/images');
+const { norm } = require('../services/nlu');
 
 // Danh sách: khách chỉ thấy sản phẩm còn hàng; admin thêm all=1 để xem toàn bộ (trang quản lý)
 router.get('/', optionalAuth, async (req, res) => {
-  const { category, q, minPrice, maxPrice, sort = 'newest', page = 1, limit = 12, all } = req.query;
+  const { category, q, minPrice, maxPrice, brand, onSale, sort = 'newest', page = 1, limit = 12, all } = req.query;
   const where = {};
   if (!(all === '1' && req.user?.role === 'ADMIN')) where.stock = { gt: 0 };
-  if (category) where.category = { slug: category };
-  if (q) where.OR = [
-    { name: { contains: q, mode: 'insensitive' } },
-    { brand: { contains: q, mode: 'insensitive' } },
-  ];
-  if (minPrice || maxPrice) {
-    where.price = {};
-    if (minPrice) where.price.gte = Number(minPrice);
-    if (maxPrice) where.price.lte = Number(maxPrice);
+  if (category) where.category = { slug: String(category) };
+
+  const search = String(q || '').trim();
+  if (search) {
+    // Tìm không phân biệt hoa thường và dấu, mọi từ khóa đều phải xuất hiện (VD: "chuot logitech")
+    const tokens = norm(search).split(/\s+/).filter(Boolean);
+    const catalog = await prisma.product.findMany({ select: { id: true, name: true, brand: true } });
+    const ids = catalog
+      .filter((p) => { const t = norm(`${p.name} ${p.brand}`); return tokens.every((k) => t.includes(k)); })
+      .map((p) => p.id);
+    where.id = { in: ids.length ? ids : [-1] };
   }
+
+  const brands = String(brand || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (brands.length) where.brand = { in: brands };
+  if (onSale === '1') where.salePrice = { not: null };
+
+  const range = {};
+  if (minPrice) range.gte = Number(minPrice);
+  if (maxPrice) range.lte = Number(maxPrice);
+  if (Object.keys(range).length)
+    where.AND = [{ OR: [{ salePrice: range }, { salePrice: null, price: range }] }];
+
   const orderBy =
     sort === 'price_asc' ? { price: 'asc' } : sort === 'price_desc' ? { price: 'desc' } : { createdAt: 'desc' };
-  const take = Number(limit);
-  const skip = (Number(page) - 1) * take;
+  const take = Math.min(Number(limit) || 12, 200);
+  const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
 
   const [items, total] = await Promise.all([
     prisma.product.findMany({ where, orderBy, take, skip, include: { category: true } }),
     prisma.product.count({ where }),
   ]);
-  res.json({ items, total, page: Number(page), totalPages: Math.ceil(total / take) });
+  res.json({ items, total, page: Number(page) || 1, totalPages: Math.ceil(total / take) });
+});
+
+// Danh sách thương hiệu (kèm số sản phẩm còn hàng) cho bộ lọc: GET /api/products/filters?category=slug
+router.get('/filters', async (req, res) => {
+  const where = { stock: { gt: 0 } };
+  if (req.query.category) where.category = { slug: String(req.query.category) };
+  const rows = await prisma.product.groupBy({
+    by: ['brand'], where, _count: { _all: true }, orderBy: { brand: 'asc' },
+  });
+  res.json({ brands: rows.map((r) => ({ name: r.brand, count: r._count._all })) });
 });
 
 // Kiểm tra nhanh tồn kho và giá hiện tại (giỏ hàng dùng): GET /api/products/stock?ids=1,2,3

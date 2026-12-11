@@ -53,3 +53,12 @@ export function moneyToWords(value) {
   const s = `${words.join(' ')} đồng`;
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+// Màu nhãn trạng thái đơn hàng dùng chung cho mọi trang
+export const STATUS_STYLE = {
+  PENDING: 'bg-amber-50 text-amber-700 ring-amber-200',
+  CONFIRMED: 'bg-sky-50 text-sky-700 ring-sky-200',
+  SHIPPING: 'bg-violet-50 text-violet-700 ring-violet-200',
+  DELIVERED: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  CANCELLED: 'bg-rose-50 text-rose-700 ring-rose-200',
+};

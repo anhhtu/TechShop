@@ -2,17 +2,15 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import api from '../services/api';
-import { money, STATUS, METHOD } from '../utils';
+import { useConfirm } from '../stores/confirm';
+import { useToast } from '../stores/toast';
+import { money, STATUS, STATUS_STYLE, METHOD } from '../utils';
+import { STATUS_ICON, Search, X, Printer, ClipboardList, Banknote, QrCode, Check } from '../icons';
 
 const router = useRouter();
+const dialog = useConfirm();
+const toast = useToast();
 
-const STATUS_BADGE = {
-  PENDING: 'bg-amber-100 text-amber-700',
-  CONFIRMED: 'bg-blue-100 text-blue-700',
-  SHIPPING: 'bg-violet-100 text-violet-700',
-  DELIVERED: 'bg-green-100 text-green-700',
-  CANCELLED: 'bg-red-100 text-red-700',
-};
 // Hành động tiếp theo theo đúng quy trình xử lý đơn
 const NEXT_ACTION = {
   PENDING: { status: 'CONFIRMED', label: 'Xác nhận đơn', short: 'Xác nhận' },
@@ -59,8 +57,8 @@ watch(filters, load, { deep: true });
 onMounted(load);
 
 const tabs = computed(() => [
-  { key: '', label: 'Tất cả', count: counts.value.ALL ?? 0 },
-  ...Object.keys(STATUS).map((k) => ({ key: k, label: STATUS[k], count: counts.value[k] ?? 0 })),
+  { key: '', label: 'Tất cả', icon: ClipboardList, count: counts.value.ALL ?? 0 },
+  ...Object.keys(STATUS).map((k) => ({ key: k, label: STATUS[k], icon: STATUS_ICON[k], count: counts.value[k] ?? 0 })),
 ]);
 const setStatus = (key) => { filters.status = key; filters.page = 1; };
 function reset() {
@@ -69,16 +67,21 @@ function reset() {
 }
 
 async function changeStatus(order, status) {
-  const msg = status === 'CANCELLED'
-    ? `Hủy đơn #${order.id}? Tồn kho các sản phẩm sẽ được hoàn lại và không thể khôi phục đơn.`
-    : `Chuyển đơn #${order.id} sang "${STATUS[status]}"?`;
-  if (!confirm(msg)) return;
+  const cancel = status === 'CANCELLED';
+  const ok = await dialog.ask({
+    title: cancel ? `Hủy đơn #${order.id}?` : `Chuyển đơn #${order.id} sang "${STATUS[status]}"?`,
+    text: cancel ? 'Tồn kho các sản phẩm sẽ được hoàn lại và không thể khôi phục đơn.' : '',
+    confirmText: cancel ? 'Hủy đơn' : 'Xác nhận',
+    danger: cancel,
+  });
+  if (!ok) return;
   acting.value = true;
   try {
     await api.patch(`/orders/${order.id}/status`, { status });
     if (selected.value?.id === order.id) selected.value = (await api.get(`/orders/${order.id}`)).data;
+    toast.success('Đã cập nhật đơn hàng', `Đơn #${order.id}: ${STATUS[status]}`);
   } catch (e) {
-    alert(e.response?.data?.message || 'Cập nhật thất bại');
+    toast.error('Cập nhật thất bại', e.response?.data?.message || 'Vui lòng thử lại');
   } finally {
     acting.value = false;
   }
@@ -96,206 +99,177 @@ const payLabel = (o) => {
   return o.paymentMethod === 'COD' ? 'Thu khi giao hàng' : 'Chưa thanh toán';
 };
 const payClass = (o) => {
-  if (o.paymentStatus === 'PAID') return o.status === 'CANCELLED' ? 'text-orange-600 font-medium' : 'text-green-600 font-medium';
-  return 'text-gray-500';
+  if (o.paymentStatus === 'PAID') return o.status === 'CANCELLED' ? 'text-orange-600' : 'text-emerald-600';
+  return 'text-slate-500';
 };
 const stepIndex = (s) => STEPS.indexOf(s);
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-    <h1 class="text-xl font-bold">Quản lý đơn hàng</h1>
-    <p class="text-sm text-gray-500">{{ total }} đơn phù hợp</p>
-  </div>
-
-  <!-- Tìm kiếm và bộ lọc -->
-  <div class="bg-white rounded-lg shadow p-4 mb-4">
-    <div class="flex flex-wrap items-center gap-3">
-      <div class="relative flex-1 min-w-[260px]">
-        <input v-model="keyword" placeholder="Tìm theo mã đơn (VD: 125) hoặc tên sản phẩm (VD: iphone)..."
-          class="w-full border rounded px-3 py-2 pr-8" />
-        <button v-if="keyword" @click="keyword = ''" title="Xóa"
-          class="absolute right-2 top-2 text-gray-400 hover:text-gray-600">×</button>
+  <div class="space-y-4">
+    <div class="card p-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="relative min-w-[260px] flex-1">
+          <Search class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input v-model="keyword" placeholder="Tìm theo mã đơn (VD: 125) hoặc tên sản phẩm (VD: iphone)..." class="input pl-10 pr-10" />
+          <button v-if="keyword" @click="keyword = ''" class="btn btn-ghost btn-icon-sm absolute right-1.5 top-1/2 -translate-y-1/2" aria-label="Xóa"><X class="h-4 w-4" /></button>
+        </div>
+        <select v-model="filters.payment" @change="filters.page = 1" class="input w-auto">
+          <option value="">Mọi thanh toán</option>
+          <option value="PAID">Đã thanh toán</option>
+          <option value="UNPAID">Chưa thanh toán</option>
+        </select>
+        <label class="flex items-center gap-2 text-sm text-slate-500">Từ <input type="date" v-model="filters.from" @change="filters.page = 1" class="input w-auto" /></label>
+        <label class="flex items-center gap-2 text-sm text-slate-500">Đến <input type="date" v-model="filters.to" @change="filters.page = 1" class="input w-auto" /></label>
+        <select v-model="filters.sort" @change="filters.page = 1" class="input w-auto">
+          <option value="newest">Mới nhất</option>
+          <option value="oldest">Cũ nhất</option>
+          <option value="total_desc">Giá trị cao nhất</option>
+          <option value="total_asc">Giá trị thấp nhất</option>
+        </select>
+        <button @click="reset" class="btn btn-ghost btn-sm">Xóa bộ lọc</button>
       </div>
-      <select v-model="filters.payment" @change="filters.page = 1" class="border rounded px-2 py-2 bg-white">
-        <option value="">Mọi thanh toán</option>
-        <option value="PAID">Đã thanh toán</option>
-        <option value="UNPAID">Chưa thanh toán</option>
-      </select>
-      <label class="text-sm flex items-center gap-1">Từ
-        <input type="date" v-model="filters.from" @change="filters.page = 1" class="border rounded px-2 py-1.5" />
-      </label>
-      <label class="text-sm flex items-center gap-1">Đến
-        <input type="date" v-model="filters.to" @change="filters.page = 1" class="border rounded px-2 py-1.5" />
-      </label>
-      <select v-model="filters.sort" @change="filters.page = 1" class="border rounded px-2 py-2 bg-white">
-        <option value="newest">Mới nhất</option>
-        <option value="oldest">Cũ nhất</option>
-        <option value="total_desc">Giá trị cao nhất</option>
-        <option value="total_asc">Giá trị thấp nhất</option>
-      </select>
-      <button @click="reset" class="text-sm text-blue-600 hover:underline">Xóa bộ lọc</button>
     </div>
-  </div>
 
-  <!-- Thẻ trạng thái kèm số đơn -->
-  <div class="flex flex-wrap gap-2 mb-4">
-    <button v-for="t in tabs" :key="t.key" @click="setStatus(t.key)"
-      :class="['px-3 py-1.5 rounded-full text-sm border',
-               filters.status === t.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white hover:bg-gray-100']">
-      {{ t.label }}
-      <span :class="filters.status === t.key ? 'text-blue-100' : 'text-gray-400'">({{ t.count }})</span>
-    </button>
-  </div>
+    <div class="scroll-thin flex gap-2 overflow-x-auto pb-1">
+      <button v-for="t in tabs" :key="t.key" @click="setStatus(t.key)"
+        class="inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold ring-1 ring-inset transition active:scale-95"
+        :class="filters.status === t.key ? 'bg-brand-600 text-white shadow-md shadow-brand-600/25 ring-brand-600' : 'bg-white text-slate-600 ring-slate-200 hover:ring-brand-300'">
+        <component :is="t.icon" class="h-4 w-4" /> {{ t.label }}
+        <span class="rounded-full px-1.5 text-xs" :class="filters.status === t.key ? 'bg-white/20' : 'bg-slate-100 text-slate-500'">{{ t.count }}</span>
+      </button>
+    </div>
 
-  <p v-if="error" class="text-red-500 mb-3">{{ error }}</p>
+    <p v-if="error" class="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{{ error }}</p>
 
-  <!-- Bảng đơn hàng -->
-  <div class="bg-white rounded-lg shadow overflow-x-auto" :class="{ 'opacity-60': loading }">
-    <table class="w-full text-sm">
-      <thead class="bg-gray-50 text-left text-gray-500">
-        <tr>
-          <th class="p-3">Đơn hàng</th><th>Khách hàng</th><th>Sản phẩm</th>
-          <th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái</th><th></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="o in orders" :key="o.id" @click="selected = o"
-          class="border-t hover:bg-blue-50/40 cursor-pointer align-top">
-          <td class="p-3 whitespace-nowrap">
-            <b>#{{ o.id }}</b><br /><span class="text-xs text-gray-500">{{ dt(o.createdAt) }}</span>
-          </td>
-          <td class="py-3">
-            <b>{{ o.receiver }}</b><br /><span class="text-xs text-gray-500">{{ o.phone }}</span>
-          </td>
-          <td class="py-3 max-w-xs">
+    <div class="card overflow-hidden transition-opacity" :class="{ 'opacity-60': loading }">
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <tr><th class="px-4 py-3">Đơn hàng</th><th class="px-3 py-3">Khách hàng</th><th class="px-3 py-3">Sản phẩm</th><th class="px-3 py-3">Tổng tiền</th><th class="px-3 py-3">Thanh toán</th><th class="px-3 py-3">Trạng thái</th><th class="px-4 py-3 text-right">Thao tác</th></tr>
+          </thead>
+          <tbody class="divide-y">
+            <tr v-for="o in orders" :key="o.id" @click="selected = o" class="cursor-pointer align-top transition hover:bg-brand-50/40">
+              <td class="whitespace-nowrap px-4 py-3"><b class="text-slate-900">#{{ o.id }}</b><br /><span class="text-xs text-slate-500">{{ dt(o.createdAt) }}</span></td>
+              <td class="px-3 py-3"><b class="text-slate-800">{{ o.receiver }}</b><br /><span class="text-xs text-slate-500">{{ o.phone }}</span></td>
+              <td class="max-w-[16rem] px-3 py-3">
+                <div class="flex items-center gap-2.5">
+                  <div class="flex shrink-0 -space-x-2">
+                    <img v-for="i in o.items.slice(0, 3)" :key="i.id" :src="i.product.imageUrl" class="h-9 w-9 rounded-lg border-2 border-white bg-slate-100 object-cover" />
+                  </div>
+                  <div class="min-w-0">
+                    <p class="truncate text-slate-700">{{ o.items[0]?.product.name }}</p>
+                    <p v-if="o.items.length > 1" class="text-xs text-slate-400">+ {{ o.items.length - 1 }} sản phẩm khác</p>
+                  </div>
+                </div>
+              </td>
+              <td class="whitespace-nowrap px-3 py-3 font-semibold text-slate-900">{{ money(o.total) }}</td>
+              <td class="px-3 py-3 text-xs">
+                <span class="font-semibold" :class="payClass(o)">{{ payLabel(o) }}</span><br />
+                <span class="flex items-center gap-1 text-slate-400"><component :is="o.paymentMethod === 'COD' ? Banknote : QrCode" class="h-3 w-3" /> {{ METHOD[o.paymentMethod] }}</span>
+              </td>
+              <td class="px-3 py-3">
+                <span class="badge whitespace-nowrap" :class="STATUS_STYLE[o.status]"><component :is="STATUS_ICON[o.status]" class="h-3.5 w-3.5" /> {{ STATUS[o.status] }}</span>
+              </td>
+              <td class="whitespace-nowrap px-4 py-3 text-right" @click.stop>
+                <button v-if="NEXT_ACTION[o.status]" @click="changeStatus(o, NEXT_ACTION[o.status].status)" :disabled="acting" class="btn btn-soft btn-sm mr-1.5">
+                  <Check class="h-3.5 w-3.5" /> {{ NEXT_ACTION[o.status].short }}
+                </button>
+                <button @click="printInvoice(o)" class="btn btn-ghost btn-icon-sm" title="In hóa đơn" aria-label="In hóa đơn"><Printer class="h-4 w-4" /></button>
+              </td>
+            </tr>
+            <tr v-if="!orders.length && !loading">
+              <td colspan="7" class="px-4 py-14 text-center text-slate-500">
+                <ClipboardList class="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                Không tìm thấy đơn hàng phù hợp. <button @click="reset" class="font-semibold text-brand-600 hover:underline">Xóa bộ lọc</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div v-if="totalPages > 1" class="flex items-center justify-between text-sm">
+      <span class="text-slate-500">Trang {{ filters.page }} / {{ totalPages }} · {{ total }} đơn</span>
+      <div class="flex gap-2">
+        <button @click="filters.page--" :disabled="filters.page <= 1" class="btn btn-secondary btn-sm">‹ Trước</button>
+        <button @click="filters.page++" :disabled="filters.page >= totalPages" class="btn btn-secondary btn-sm">Sau ›</button>
+      </div>
+    </div>
+
+    <!-- Ngăn chi tiết đơn hàng -->
+    <Transition name="sheet">
+      <div v-if="selected" class="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-sm" @click.self="selected = null">
+        <div class="sheet-card flex h-full w-full max-w-lg flex-col bg-white shadow-2xl">
+          <div class="flex items-start justify-between gap-3 border-b p-5">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">Đơn hàng #{{ selected.id }}</h2>
+              <p class="text-sm text-slate-500">Đặt lúc {{ dt(selected.createdAt) }}</p>
+            </div>
             <div class="flex items-center gap-2">
-              <div class="flex -space-x-2 shrink-0">
-                <img v-for="i in o.items.slice(0, 3)" :key="i.id" :src="i.product.imageUrl"
-                  class="w-9 h-9 rounded border-2 border-white object-cover bg-gray-100" />
+              <span class="badge px-3 py-1" :class="STATUS_STYLE[selected.status]"><component :is="STATUS_ICON[selected.status]" class="h-3.5 w-3.5" /> {{ STATUS[selected.status] }}</span>
+              <button @click="selected = null" class="btn btn-ghost btn-icon-sm" aria-label="Đóng"><X class="h-5 w-5" /></button>
+            </div>
+          </div>
+
+          <div class="scroll-thin flex-1 space-y-5 overflow-y-auto p-5">
+            <p v-if="selected.status === 'CANCELLED'" class="rounded-xl bg-rose-50 p-3 text-sm font-medium text-rose-700">Đơn hàng đã bị hủy.</p>
+            <div v-else class="flex items-start">
+              <template v-for="(s, i) in STEPS" :key="s">
+                <div class="flex w-16 shrink-0 flex-col items-center text-center text-xs">
+                  <span class="flex h-8 w-8 items-center justify-center rounded-full text-white transition"
+                    :class="i <= stepIndex(selected.status) ? 'bg-brand-600 shadow-md shadow-brand-600/30' : 'bg-slate-200'">
+                    <Check v-if="i < stepIndex(selected.status) || selected.status === 'DELIVERED'" class="h-4 w-4" /><template v-else>{{ i + 1 }}</template>
+                  </span>
+                  <span class="mt-1.5" :class="i <= stepIndex(selected.status) ? 'font-semibold text-brand-700' : 'text-slate-400'">{{ STATUS[s] }}</span>
+                </div>
+                <div v-if="i < STEPS.length - 1" class="mt-4 h-0.5 flex-1 rounded" :class="i < stepIndex(selected.status) ? 'bg-brand-600' : 'bg-slate-200'"></div>
+              </template>
+            </div>
+
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div class="rounded-2xl bg-slate-50 p-4 text-sm">
+                <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Người nhận</p>
+                <p class="font-semibold text-slate-800">{{ selected.receiver }}</p>
+                <p class="text-slate-500">{{ selected.phone }}</p>
+                <p class="text-slate-500">{{ selected.address }}</p>
               </div>
-              <div class="min-w-0">
-                <p class="truncate">{{ o.items[0]?.product.name }}</p>
-                <p v-if="o.items.length > 1" class="text-xs text-gray-500">+ {{ o.items.length - 1 }} sản phẩm khác</p>
+              <div class="rounded-2xl bg-slate-50 p-4 text-sm">
+                <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Tài khoản đặt hàng</p>
+                <p class="font-semibold text-slate-800">{{ selected.user?.name }}</p>
+                <p class="break-all text-slate-500">{{ selected.user?.email }}</p>
+                <p class="mt-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Thanh toán</p>
+                <p class="text-slate-700">{{ METHOD[selected.paymentMethod] }} · <span class="font-semibold" :class="payClass(selected)">{{ payLabel(selected) }}</span></p>
               </div>
             </div>
-          </td>
-          <td class="py-3 whitespace-nowrap font-medium">{{ money(o.total) }}</td>
-          <td class="py-3 text-xs">
-            <span :class="payClass(o)">{{ payLabel(o) }}</span><br />
-            <span class="text-gray-400">{{ METHOD[o.paymentMethod] }}</span>
-          </td>
-          <td class="py-3">
-            <span :class="['px-2 py-1 rounded-full text-xs font-medium whitespace-nowrap', STATUS_BADGE[o.status]]">
-              {{ STATUS[o.status] }}
-            </span>
-          </td>
-          <td class="py-3 pr-3 text-right whitespace-nowrap" @click.stop>
-            <button v-if="NEXT_ACTION[o.status]" @click="changeStatus(o, NEXT_ACTION[o.status].status)"
-              :disabled="acting" class="text-blue-600 hover:underline mr-3 disabled:opacity-50">
-              {{ NEXT_ACTION[o.status].short }}
+
+            <div>
+              <h3 class="mb-2 text-sm font-bold text-slate-900">Sản phẩm ({{ selected.items.length }})</h3>
+              <ul class="divide-y rounded-2xl ring-1 ring-slate-200">
+                <li v-for="i in selected.items" :key="i.id" class="flex items-center gap-3 p-3">
+                  <img :src="i.product.imageUrl" class="h-14 w-14 rounded-xl bg-slate-100 object-cover" />
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-sm font-semibold text-slate-800">{{ i.product.name }}</p>
+                    <p class="text-xs text-slate-500">{{ i.quantity }} × {{ money(i.price) }}</p>
+                  </div>
+                  <b class="whitespace-nowrap text-sm">{{ money(i.price * i.quantity) }}</b>
+                </li>
+              </ul>
+              <p class="mt-3 flex items-center justify-between text-base font-bold">
+                <span>Tổng cộng</span><span class="text-xl text-rose-600">{{ money(selected.total) }}</span>
+              </p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-3 border-t bg-slate-50 p-4">
+            <button v-if="NEXT_ACTION[selected.status]" @click="changeStatus(selected, NEXT_ACTION[selected.status].status)" :disabled="acting" class="btn btn-primary">
+              <Check class="h-4 w-4" /> {{ NEXT_ACTION[selected.status].label }}
             </button>
-            <button @click="printInvoice(o)" class="text-gray-600 hover:underline">In HĐ</button>
-          </td>
-        </tr>
-        <tr v-if="!orders.length && !loading">
-          <td colspan="7" class="p-8 text-center text-gray-500">
-            Không tìm thấy đơn hàng phù hợp.
-            <button @click="reset" class="text-blue-600 underline">Xóa bộ lọc</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div v-if="totalPages > 1" class="flex items-center justify-between mt-4 text-sm">
-    <span class="text-gray-500">Trang {{ filters.page }} / {{ totalPages }}</span>
-    <div class="flex gap-2">
-      <button @click="filters.page--" :disabled="filters.page <= 1"
-        class="px-3 py-1.5 border rounded bg-white disabled:opacity-40">‹ Trước</button>
-      <button @click="filters.page++" :disabled="filters.page >= totalPages"
-        class="px-3 py-1.5 border rounded bg-white disabled:opacity-40">Sau ›</button>
-    </div>
-  </div>
-
-  <!-- Khung chi tiết đơn hàng -->
-  <div v-if="selected" class="fixed inset-0 bg-black/40 z-50 flex justify-end" @click.self="selected = null">
-    <div class="bg-white w-full max-w-lg h-full overflow-y-auto p-5">
-      <div class="flex items-start justify-between">
-        <div>
-          <h2 class="text-lg font-bold">Đơn hàng #{{ selected.id }}</h2>
-          <p class="text-sm text-gray-500">Đặt lúc {{ dt(selected.createdAt) }}</p>
-        </div>
-        <div class="flex items-center gap-3">
-          <span :class="['px-2 py-1 rounded-full text-xs font-medium', STATUS_BADGE[selected.status]]">
-            {{ STATUS[selected.status] }}
-          </span>
-          <button @click="selected = null" class="text-2xl leading-none text-gray-400 hover:text-gray-600">×</button>
-        </div>
-      </div>
-
-      <!-- Tiến trình đơn hàng -->
-      <p v-if="selected.status === 'CANCELLED'"
-        class="mt-4 bg-red-50 text-red-700 text-sm rounded p-3">Đơn hàng đã bị hủy.</p>
-      <div v-else class="flex items-center my-5">
-        <template v-for="(s, i) in STEPS" :key="s">
-          <div class="flex flex-col items-center text-xs w-16 shrink-0">
-            <div :class="['w-7 h-7 rounded-full flex items-center justify-center text-white',
-                          i <= stepIndex(selected.status) ? 'bg-blue-600' : 'bg-gray-300']">
-              {{ i < stepIndex(selected.status) || selected.status === 'DELIVERED' ? '✓' : i + 1 }}
-            </div>
-            <span class="mt-1 text-center"
-              :class="i <= stepIndex(selected.status) ? 'text-blue-700 font-medium' : 'text-gray-400'">{{ STATUS[s] }}</span>
+            <button v-if="CAN_CANCEL.includes(selected.status)" @click="changeStatus(selected, 'CANCELLED')" :disabled="acting" class="btn btn-danger-soft">Hủy đơn</button>
+            <button @click="printInvoice(selected)" class="btn btn-secondary ml-auto"><Printer class="h-4 w-4" /> In hóa đơn</button>
           </div>
-          <div v-if="i < STEPS.length - 1"
-            :class="['flex-1 h-0.5 -mt-5', i < stepIndex(selected.status) ? 'bg-blue-600' : 'bg-gray-300']"></div>
-        </template>
-      </div>
-
-      <div class="grid grid-cols-2 gap-4 text-sm mt-4">
-        <div>
-          <h3 class="font-semibold mb-1">Người nhận</h3>
-          <p>{{ selected.receiver }}</p>
-          <p class="text-gray-500">{{ selected.phone }}</p>
-          <p class="text-gray-500">{{ selected.address }}</p>
-        </div>
-        <div>
-          <h3 class="font-semibold mb-1">Tài khoản đặt hàng</h3>
-          <p>{{ selected.user?.name }}</p>
-          <p class="text-gray-500 break-all">{{ selected.user?.email }}</p>
-        </div>
-        <div class="col-span-2">
-          <h3 class="font-semibold mb-1">Thanh toán</h3>
-          <p>{{ METHOD[selected.paymentMethod] }} · <span :class="payClass(selected)">{{ payLabel(selected) }}</span></p>
         </div>
       </div>
-
-      <h3 class="font-semibold mt-5 mb-2 text-sm">Sản phẩm ({{ selected.items.length }})</h3>
-      <div class="divide-y border rounded">
-        <div v-for="i in selected.items" :key="i.id" class="flex items-center gap-3 p-3 text-sm">
-          <img :src="i.product.imageUrl" class="w-12 h-12 rounded object-cover bg-gray-100" />
-          <div class="flex-1 min-w-0">
-            <p class="truncate font-medium">{{ i.product.name }}</p>
-            <p class="text-gray-500">{{ i.quantity }} × {{ money(i.price) }}</p>
-          </div>
-          <b class="whitespace-nowrap">{{ money(i.price * i.quantity) }}</b>
-        </div>
-      </div>
-      <p class="flex justify-between text-lg font-bold mt-3">
-        <span>Tổng cộng</span><span class="text-red-600">{{ money(selected.total) }}</span>
-      </p>
-
-      <div class="flex flex-wrap gap-3 mt-6">
-        <button v-if="NEXT_ACTION[selected.status]" @click="changeStatus(selected, NEXT_ACTION[selected.status].status)"
-          :disabled="acting" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 disabled:opacity-50">
-          {{ NEXT_ACTION[selected.status].label }}
-        </button>
-        <button v-if="CAN_CANCEL.includes(selected.status)" @click="changeStatus(selected, 'CANCELLED')"
-          :disabled="acting" class="border border-red-300 text-red-600 px-4 py-2 rounded hover:bg-red-50 disabled:opacity-50">
-          Hủy đơn
-        </button>
-        <button @click="printInvoice(selected)" class="border px-4 py-2 rounded hover:bg-gray-50">In hóa đơn</button>
-      </div>
-    </div>
+    </Transition>
   </div>
 </template>
