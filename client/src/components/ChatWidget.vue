@@ -12,9 +12,9 @@ const messages = ref([
   { role: 'bot', text: 'Xin chào! Mình là trợ lý AI của TechShop. Bạn cần tư vấn sản phẩm nào ạ?', products: [] },
 ]);
 const suggestions = [
-  'Laptop cho sinh viên IT khoảng 20 triệu',
-  'Điện thoại dưới 10 triệu',
-  'Chính sách bảo hành thế nào?',
+  'Cửa hàng có bao nhiêu sản phẩm?',
+  'So sánh iPhone 15 và Galaxy S24',
+  'Laptop cho sinh viên IT tầm 20 triệu',
 ];
 
 const scroll = () => nextTick(() => { if (box.value) box.value.scrollTop = box.value.scrollHeight; });

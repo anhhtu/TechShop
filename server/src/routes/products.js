@@ -2,6 +2,7 @@ const router = require('express').Router();
 const prisma = require('../prisma');
 const { auth, admin, optionalAuth } = require('../middleware/auth');
 const { slugify } = require('../utils');
+const { removeUploadedImage, placeholderImage } = require('../services/images');
 
 // Danh sách: khách chỉ thấy sản phẩm còn hàng; admin thêm all=1 để xem toàn bộ (trang quản lý)
 router.get('/', optionalAuth, async (req, res) => {
@@ -68,10 +69,10 @@ function parseBody(b) {
   if (data.salePrice !== null && !(data.salePrice > 0 && data.salePrice < data.price))
     throw new Error('Giá khuyến mãi phải nhỏ hơn giá gốc');
   if (!Number.isInteger(data.stock) || data.stock < 0) throw new Error('Tồn kho không hợp lệ');
-  if (!data.imageUrl)
-    data.imageUrl = `https://placehold.co/600x600/png?text=${encodeURIComponent(data.name)}`;
+  if (data.imageUrl && !/^(https?:\/\/|\/api\/images\/)/.test(data.imageUrl))
+    throw new Error('Link ảnh không hợp lệ');
   if (!data.description) data.description = `${data.name} chính hãng.`;
-  return data;
+  return data; // imageUrl rỗng thì bên dưới sẽ tạo ảnh mẫu
 }
 
 router.post('/', auth, admin, async (req, res) => {
@@ -79,6 +80,7 @@ router.post('/', auth, admin, async (req, res) => {
     const data = parseBody(req.body);
     let slug = slugify(data.name);
     if (await prisma.product.findUnique({ where: { slug } })) slug += '-' + Date.now().toString(36);
+    if (!data.imageUrl) data.imageUrl = await placeholderImage(slug, data);
     const product = await prisma.product.create({ data: { ...data, slug }, include: { category: true } });
     res.status(201).json(product);
   } catch (e) {
@@ -88,10 +90,13 @@ router.post('/', auth, admin, async (req, res) => {
 
 router.put('/:id', auth, admin, async (req, res) => {
   try {
+    const id = Number(req.params.id);
     const data = parseBody(req.body);
-    const product = await prisma.product.update({
-      where: { id: Number(req.params.id) }, data, include: { category: true },
-    });
+    const old = await prisma.product.findUnique({ where: { id } });
+    if (!old) return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
+    if (!data.imageUrl) data.imageUrl = await placeholderImage(old.slug, data);
+    const product = await prisma.product.update({ where: { id }, data, include: { category: true } });
+    if (old.imageUrl !== product.imageUrl) await removeUploadedImage(old.imageUrl); // dọn ảnh cũ đã tải lên
     res.json(product);
   } catch (e) {
     if (e.code === 'P2025') return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
@@ -101,7 +106,10 @@ router.put('/:id', auth, admin, async (req, res) => {
 
 router.delete('/:id', auth, admin, async (req, res) => {
   try {
-    await prisma.product.delete({ where: { id: Number(req.params.id) } });
+    const id = Number(req.params.id);
+    const old = await prisma.product.findUnique({ where: { id } });
+    await prisma.product.delete({ where: { id } });
+    if (old) await removeUploadedImage(old.imageUrl);
     res.json({ ok: true });
   } catch (e) {
     if (e.code === 'P2003')

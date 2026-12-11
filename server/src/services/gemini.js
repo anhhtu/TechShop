@@ -31,7 +31,7 @@ async function generate(prompt, system, budgetMs = 12000) {
               ...(THINKING && { thinkingConfig: { thinkingLevel: THINKING } }),
             },
           }),
-          Math.min(8000, left),
+          Math.min(12000, left),
         );
         if (r.text) return r.text;
         lastErr = new Error('Phản hồi rỗng');

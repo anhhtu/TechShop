@@ -16,6 +16,7 @@ app.use('/api/orders', require('./routes/orders'));
 app.use('/api/chat', require('./routes/chat'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/stats', require('./routes/stats'));
+app.use('/api/uploads', require('./routes/uploads'));
 
 app.use((err, _req, res, _next) => {
   console.error(err);

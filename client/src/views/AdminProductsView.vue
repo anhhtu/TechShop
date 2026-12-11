@@ -11,6 +11,44 @@ const error = ref('');
 const saving = ref(false);
 const specsText = ref('');
 const form = reactive(emptyForm());
+const uploading = ref(false);
+const uploadError = ref('');
+const dragging = ref(false);
+const fileInput = ref(null);
+
+async function uploadImage(file) {
+  uploadError.value = '';
+  if (!file) return;
+  if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) {
+    uploadError.value = 'Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc GIF';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    uploadError.value = 'Ảnh quá lớn (tối đa 5MB)';
+    return;
+  }
+  uploading.value = true;
+  try {
+    const fd = new FormData();
+    fd.append('image', file);
+    const { data } = await api.post('/uploads/product-image', fd);
+    form.imageUrl = data.url;
+  } catch (e) {
+    uploadError.value = e.response?.data?.message || 'Tải ảnh thất bại';
+  } finally {
+    uploading.value = false;
+    if (fileInput.value) fileInput.value.value = ''; // cho phép chọn lại cùng một file
+  }
+}
+
+const onPick = (e) => uploadImage(e.target.files?.[0]);
+const onDrop = (e) => { dragging.value = false; uploadImage(e.dataTransfer.files?.[0]); };
+// Dán ảnh từ clipboard: chỉ xử lý khi clipboard có ảnh, dán chữ vào các ô nhập vẫn bình thường
+const onPaste = (e) => {
+  const img = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
+  if (img) { e.preventDefault(); uploadImage(img); }
+};
+const clearImage = () => { form.imageUrl = ''; };
 
 function emptyForm() {
   return { name: '', brand: '', categoryId: '', price: '', salePrice: '', stock: 0, imageUrl: '', description: '' };
@@ -45,6 +83,7 @@ function openCreate() {
   Object.assign(form, emptyForm());
   specsText.value = '';
   error.value = '';
+  uploadError.value = '';
   showForm.value = true;
 }
 
@@ -56,6 +95,7 @@ function openEdit(p) {
   });
   specsText.value = specsToText(p.specs);
   error.value = '';
+  uploadError.value = '';
   showForm.value = true;
 }
 
@@ -120,7 +160,7 @@ async function remove(p) {
 
   <div v-if="showForm" class="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4"
     @click.self="showForm = false">
-    <form @submit.prevent="save"
+    <form @submit.prevent="save" @paste="onPaste"
       class="bg-white rounded-lg shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-3">
       <h2 class="text-lg font-bold">{{ editingId ? 'Sửa sản phẩm' : 'Thêm sản phẩm' }}</h2>
       <input v-model="form.name" required placeholder="Tên sản phẩm" class="w-full border rounded px-3 py-2" />
@@ -136,8 +176,34 @@ async function remove(p) {
           class="border rounded px-3 py-2" />
         <input v-model.number="form.stock" type="number" min="0" required placeholder="Tồn kho"
           class="border rounded px-3 py-2" />
-        <input v-model="form.imageUrl" placeholder="Link ảnh (bỏ trống = ảnh mẫu)"
-          class="border rounded px-3 py-2" />
+      </div>
+      <!-- Ảnh sản phẩm -->
+      <div>
+        <p class="text-sm font-medium mb-1">Ảnh sản phẩm</p>
+        <div class="flex gap-3 items-start">
+          <div class="w-28 h-28 shrink-0 rounded border bg-gray-50 flex items-center justify-center overflow-hidden relative">
+            <img v-if="form.imageUrl" :src="form.imageUrl" class="w-full h-full object-cover" />
+            <span v-else class="text-xs text-gray-400 text-center px-2">Chưa có ảnh (sẽ dùng ảnh mẫu)</span>
+            <div v-if="uploading" class="absolute inset-0 bg-white/80 flex items-center justify-center text-xs">Đang tải...</div>
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="border-2 border-dashed rounded p-3 text-sm text-center cursor-pointer"
+              :class="dragging ? 'border-blue-500 bg-blue-50' : 'border-gray-300 hover:border-blue-300'"
+              @click="fileInput.click()" @dragover.prevent="dragging = true" @dragleave="dragging = false"
+              @drop.prevent="onDrop">
+              Bấm để chọn ảnh, kéo thả vào đây, hoặc dán ảnh (Cmd+V)
+              <p class="text-xs text-gray-400 mt-1">JPG, PNG, WEBP, GIF · tối đa 5MB</p>
+            </div>
+            <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif"
+              class="hidden" @change="onPick" />
+            <div class="flex items-center gap-2 mt-2">
+              <input v-model="form.imageUrl" placeholder="hoặc dán link ảnh" class="flex-1 min-w-0 border rounded px-2 py-1 text-sm" />
+              <button v-if="form.imageUrl" type="button" @click="clearImage"
+                class="text-sm text-red-500 whitespace-nowrap">Xóa ảnh</button>
+            </div>
+            <p v-if="uploadError" class="text-xs text-red-500 mt-1">{{ uploadError }}</p>
+          </div>
+        </div>
       </div>
       <textarea v-model="form.description" rows="2" placeholder="Mô tả"
         class="w-full border rounded px-3 py-2"></textarea>
@@ -147,7 +213,7 @@ async function remove(p) {
       <p v-if="error" class="text-red-500 text-sm">{{ error }}</p>
       <div class="flex justify-end gap-3">
         <button type="button" @click="showForm = false" class="px-4 py-2 border rounded">Hủy</button>
-        <button :disabled="saving" class="px-4 py-2 bg-blue-600 text-white rounded disabled:opacity-50">
+        <button :disabled="saving || uploading" class="px-4 py-2 bg-blue-600 text-white rounded disabled:opacity-50">
           {{ saving ? 'Đang lưu...' : 'Lưu' }}
         </button>
       </div>
